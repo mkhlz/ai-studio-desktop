@@ -1,0 +1,6 @@
+# Local shortcuts, prototypes, and generated build output from development
+*.lnk
+*.exe
+*.obj
+AIStudioLauncher.cs
+Google_AI_Studio_icon*

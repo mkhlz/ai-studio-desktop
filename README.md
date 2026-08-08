@@ -1,0 +1,81 @@
+# Google AI Studio Desktop (for Brave)
+
+A small Windows tool that turns [Google AI Studio](https://aistudio.google.com/) into what feels like a standalone desktop app, while it is actually just Brave running underneath. It keeps your existing Brave login, opens without any browser tabs or address bar, and shows up in the taskbar with AI Studio's own icon instead of Brave's.
+
+## Why this exists
+
+Windows and Brave give you two ways to turn a website into an app-like shortcut, and each one is broken in a different way.
+
+If you install AI Studio as a proper app through Brave (the "Create Shortcut" option), Windows shows the correct icon when you pin it, but Brave adds a URL bar on top of the window every time you click a link that goes outside the app's own pages. That URL bar is Chromium's built-in anti-phishing warning for "you have left the app", and there is no supported setting to turn it off per app.
+
+If you instead make a plain shortcut that launches Brave with `--app=https://aistudio.google.com/`, you get a clean window with no URL bar at all. But Windows has no idea this window is "AI Studio". As far as Windows is concerned it is just another Brave window, so the moment you pin it to the taskbar, it falls back to the regular Brave icon.
+
+This tool gets you both: the clean window from the second approach, with the correct icon and identity from the first.
+
+## How it works
+
+Every window on Windows carries an invisible label called an AppUserModelID. The taskbar does not decide which icon to show by looking at the window; it looks at this label and asks "who does this window say it is". Brave stamps its own label onto every window the instant it creates one, including app windows, so a plain `--app=` window introduces itself to Windows as Brave, and Brave's icon is what you see.
+
+This tool launches Brave with the AI Studio app window as usual, waits for that window to appear, and then reaches in through a Windows API (`SHGetPropertyStoreForWindow`) and overwrites that window's label directly, along with a few related properties that tell Windows what icon and name to use and what command to run if you relaunch it from a taskbar pin. It does this a second time about a second and a half later, in case Brave tries to reassert its own label while the page is still loading.
+
+You will briefly see the Brave icon flash in the taskbar for a second when you launch it. That is expected: it is the window wearing Brave's label for the instant before this tool relabels it.
+
+## What you get
+
+- A desktop shortcut that opens AI Studio in Brave, signed in as you already are, with no tabs and no address bar
+- The real AI Studio icon in the taskbar, both before and after pinning
+- No new login, no separate browser profile, no new dependency running in the background
+
+## What this is not
+
+This does not sandbox AI Studio away from Brave, and it does not stop links from opening in a normal Brave window if AI Studio opens them in a new tab. It is a taskbar identity fix, not a separate browser engine. If you want a fully isolated app with its own window chrome and no relationship to Brave at all, the more thorough (and heavier) route is a small WebView2-based wrapper, which is a different project with a different tradeoff: you would need to sign in again, but you would have zero dependency on Brave. This repository is for people who are fine staying on Brave and just want the taskbar experience to behave.
+
+## Requirements
+
+- Windows 10 or 11
+- [Brave](https://brave.com/) installed, and you already signed into Google in that browser
+- Nothing else. The installer uses the C# compiler that ships with every copy of Windows, so there is no separate SDK or runtime to install.
+
+## Installation
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/mkhlz/ai-studio-desktop/main/install.ps1 | iex
+```
+
+Or, if you would rather not pipe a script straight from the internet (a completely reasonable instinct), clone the repository and read `install.ps1` yourself first:
+
+```powershell
+git clone https://github.com/mkhlz/ai-studio-desktop.git
+cd ai-studio-desktop
+.\install.ps1
+```
+
+If double-clicking is more your speed, `install.cmd` in the repository does the same thing without needing to open a terminal.
+
+The script will:
+
+1. Find your Brave installation
+2. Build the small launcher program from source, right there on your machine
+3. Put it in `%LOCALAPPDATA%\AIStudioDesktop`
+4. Create a shortcut on your Desktop with the correct icon and identity already attached
+5. Try to pin that shortcut to your taskbar automatically
+
+That last step is best effort. Recent versions of Windows restrict programmatic taskbar pinning for security reasons, so depending on your Windows build, the script may not be able to do it for you. If it cannot, it will tell you, and all that is left is right-clicking the Desktop shortcut yourself and choosing "Pin to taskbar".
+
+## Uninstalling
+
+```powershell
+.\install.ps1 -Uninstall
+```
+
+This removes the Desktop shortcut and everything the installer put in `%LOCALAPPDATA%\AIStudioDesktop`. If you pinned it to the taskbar, unpin it the normal way (right-click the pinned icon, Unpin from taskbar) as well.
+
+## Using this for a different site, or a different Chromium browser
+
+Nothing in `src/AppLauncher.cs` is specific to AI Studio. All the details, including which browser to launch, which URL to open, what icon to show, and what identity label to use, live in `config.json`, which the installer generates next to the compiled program. Point `AppUrl` at a different site, swap in a different icon, and rerun the build step, and the same trick works for any Chromium-based browser (Brave, Chrome, Edge) and any site you want pinned as its own app.
+
+## License
+
+MIT. See `LICENSE`.
