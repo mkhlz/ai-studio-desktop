@@ -7,27 +7,41 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-// Opens a web app in a Chromium-based browser (Brave by default) as its own
-// windowless "app" instance, then relabels that window's taskbar identity so
-// Windows shows the web app's own icon and name instead of the browser's.
+// Opens a web app in a desktop browser as its own app-like window, then
+// relabels that window's taskbar identity so Windows shows the web app's
+// own icon and name instead of the browser's.
 //
-// Chromium assigns its own AppUserModelID to every window the moment it is
-// created, which is what the taskbar and Start menu use to decide which
-// icon to show and how to group windows. For an ad-hoc "--app=" window
-// (not a browser-installed PWA), that identity is just "the browser" -
-// so Windows shows the browser's icon no matter what shortcut launched it.
+// Every window on Windows carries an AppUserModelID, which is what the
+// taskbar and Start menu use to decide which icon to show and how to
+// group windows. Browsers assign their own AppUserModelID to every window
+// the moment it is created, including ad-hoc app windows, so Windows shows
+// the browser's icon no matter what shortcut launched it.
 //
 // This program launches the browser, waits for the new window to appear,
 // and overwrites that window's AppUserModelID (and related taskbar
 // properties) directly through the Win32 property store API. All settings
 // live in config.json next to this executable, so the same binary works
-// for any Chromium browser and any web app.
+// for any supported browser and any web app.
+//
+// Two browser families are supported:
+//
+// Chromium (Brave, Chrome, Edge, Vivaldi, ...): launched with "--app=URL",
+// which opens a clean window with no tabs, no address bar, and no toolbar.
+// The taskbar-identity fix restores the missing piece: the correct icon.
+//
+// Firefox: has no equivalent to Chromium's app-window mode in stable
+// releases (the old "-chrome" flag that did something similar was removed
+// for security reasons years ago). Firefox opens as a normal window, tabs
+// and address bar included. The taskbar-identity fix still applies and
+// still gets you the correct pinned icon, just on a regular browser
+// window rather than a stripped-down one.
 class Program
 {
     class Config
     {
         public string BrowserExe { get; set; }
-        public string ProfileDirectory { get; set; }
+        public string BrowserFamily { get; set; } // "chromium" or "gecko"
+        public string ProfileDirectory { get; set; } // chromium only; ignored for gecko
         public string AppUrl { get; set; }
         public string IconPath { get; set; }
         public string Aumid { get; set; }
@@ -93,11 +107,21 @@ class Program
         catch { return false; }
     }
 
-    // Chromium reuses an already-running browser process for new "--app="
-    // windows (single-instance IPC), so we can't rely on matching a spawned
-    // process ID. Instead we snapshot matching windows before launch and
-    // look for whichever one is new afterwards.
-    static List<IntPtr> ListBrowserTopLevelWindows(string processName)
+    static string WindowClassFor(string browserFamily)
+    {
+        // Every Chromium browser (Brave, Chrome, Edge, Vivaldi, ...) uses the
+        // same top-level window class regardless of branding. Firefox uses
+        // its own, shared across all Firefox windows.
+        return browserFamily.Equals("gecko", StringComparison.OrdinalIgnoreCase)
+            ? "MozillaWindowClass"
+            : "Chrome_WidgetWin_1";
+    }
+
+    // Browsers reuse an already-running instance for new windows opened
+    // from the command line (single-instance IPC), so we can't rely on
+    // matching a spawned process ID. Instead we snapshot matching windows
+    // before launch and look for whichever one is new afterwards.
+    static List<IntPtr> ListBrowserTopLevelWindows(string processName, string windowClass)
     {
         var result = new List<IntPtr>();
         EnumWindows((hWnd, lParam) =>
@@ -105,7 +129,7 @@ class Program
             if (!IsWindowVisible(hWnd)) return true;
             var cls = new StringBuilder(256);
             GetClassName(hWnd, cls, cls.Capacity);
-            if (cls.ToString() != "Chrome_WidgetWin_1") return true;
+            if (cls.ToString() != windowClass) return true;
             string proc;
             if (GetProcessName(hWnd, out proc) && proc.Equals(processName, StringComparison.OrdinalIgnoreCase))
             {
@@ -147,13 +171,17 @@ class Program
 
         var cfg = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(configPath));
         string processName = Path.GetFileNameWithoutExtension(cfg.BrowserExe);
+        string windowClass = WindowClassFor(cfg.BrowserFamily);
+        bool isGecko = cfg.BrowserFamily.Equals("gecko", StringComparison.OrdinalIgnoreCase);
 
-        var before = new HashSet<IntPtr>(ListBrowserTopLevelWindows(processName));
+        var before = new HashSet<IntPtr>(ListBrowserTopLevelWindows(processName, windowClass));
 
         var psi = new ProcessStartInfo
         {
             FileName = cfg.BrowserExe,
-            Arguments = "--profile-directory=\"" + cfg.ProfileDirectory + "\" --app=\"" + cfg.AppUrl + "\"",
+            Arguments = isGecko
+                ? "-new-window \"" + cfg.AppUrl + "\""
+                : "--profile-directory=\"" + cfg.ProfileDirectory + "\" --app=\"" + cfg.AppUrl + "\"",
             UseShellExecute = false
         };
         Process.Start(psi);
@@ -162,7 +190,7 @@ class Program
         for (int i = 0; i < 150 && target == IntPtr.Zero; i++) // up to ~15s
         {
             Thread.Sleep(100);
-            foreach (var h in ListBrowserTopLevelWindows(processName))
+            foreach (var h in ListBrowserTopLevelWindows(processName, windowClass))
             {
                 if (!before.Contains(h)) { target = h; break; }
             }
