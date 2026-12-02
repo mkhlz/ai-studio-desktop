@@ -87,4 +87,4 @@ Nothing in `src/AppLauncher.cs` is specific to AI Studio. All the details, inclu
 
 ## License
 
-MIT. See `LICENSE`.
+GNU General Public License v3.0 (GPL-3.0). See `LICENSE`.
